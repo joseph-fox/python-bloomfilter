@@ -1,3 +1,26 @@
+Changes in 5.0.0 (unreleased)
+=============================
+- Breaking change. Rebuild all filters from original keys. Version 5 rejects
+  earlier files and pickles. The new format includes explicit layout and
+  version identifiers, little-endian fields, and CRC32 integrity checks.
+- Encode strings, integers and bytes separately. Use seeded XXH3-128 for
+  every layout and encode each key once per scalable operation.
+- Correct the global scalable error budget and fixed-filter sizing. Report
+  exhausted growth precision before mutating a filter.
+- Enforce insertion limits independently of estimates. Expose
+  remaining_capacity and estimated_cardinality(). Keep possible matches
+  truthy after intersection and preserve counters through copying and I/O.
+- Retry partial stream operations and reject damaged or inconsistent frames.
+- Require Python 3.11+, bitarray 3.0+ and xxhash 3.5+. List Joseph Fox as
+  package author and use pyproject.toml for metadata and dependencies.
+- Add typed APIs, Docker development tooling, locked dependencies, pytest
+  property tests, coverage enforcement, expanded benchmarks and wheel CI.
+
+Changes in 4.0.0
+================
+Replace MD5 with xxh3_128 for 128-bit hashing and add the xxhash dependency.
+Rebuild affected filters from their original keys before using them with 4.x.
+
 Changes in 3.1.0
 ================
 Deprecate `bitarray.length()` and use `len`.
