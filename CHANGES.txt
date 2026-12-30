@@ -1,7 +1,35 @@
+Changes in 5.0.0 (unreleased)
+=============================
+- Breaking change. Rebuild all filters from original keys. Version 5 rejects
+  earlier files and pickles. The new format includes explicit layout and
+  version identifiers, little-endian fields, and CRC32 integrity checks.
+- Rebuild pre-release layout 1 filters. Layout 2 checksums bind metadata
+  to packed bits and protect the ordered sequence of scalable layers.
+- Add to_bytes() and from_bytes(). Use stream and byte_length for file I/O.
+  Make both classes final and expose read-only metadata and storage snapshots.
+- Accept only built-in str, bytes and int keys. Encode signed integers in
+  binary without decimal conversion limits. Use seeded XXH3-128 for
+  every layout and encode each key once per scalable operation.
+- Correct the global scalable error budget and fixed-filter sizing. Report
+  exhausted growth precision before mutating a filter.
+- Enforce insertion limits independently of estimates. Expose
+  remaining_capacity and estimated_cardinality(). Keep possible matches
+  truthy after intersection and preserve counters through copying and I/O.
+- Size for accepted writes, prevent early saturation at high target rates
+  and expose fill_ratio, estimated_error_rate and is_full.
+- Avoid charging repeated union inputs twice when already contained.
+- Preserve counts when intersecting over-capacity unions with themselves.
+  Reject mixed fixed and scalable set operations with TypeError.
+- Retry partial stream operations and reject damaged or inconsistent frames.
+- Require Python 3.11+, bitarray 3.0+ and xxhash 3.5+. List Joseph Fox as
+  package author and use pyproject.toml for metadata and dependencies.
+- Add typed APIs, Docker development tooling, locked dependencies, pytest
+  property tests, coverage enforcement, expanded benchmarks and wheel CI.
+
 Changes in 4.0.0
 ================
-Use  non-cryptographic hash functions. 
-For 128 bit hashes, MD5 is replaced with xxh3_128.
+Replace MD5 with xxh3_128 for 128-bit hashing and add the xxhash dependency.
+Rebuild affected filters from their original keys before using them with 4.x.
 
 Changes in 3.1.0
 ================

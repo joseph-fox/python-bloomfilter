@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pybloom-live"
+version = "5.0.0"
+description = "Memory-efficient fixed and scalable Bloom filters"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE.txt"]
+authors = [{ name = "Joseph Fox" }]
+keywords = ["bloom filter", "probabilistic", "data structures"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: OS Independent",
+    "Topic :: Database :: Database Engines/Servers",
+    "Topic :: Utilities",
+]
+dependencies = ["bitarray>=3.0.0", "xxhash>=3.5.0"]
+
+[project.urls]
+Homepage = "https://github.com/joseph-fox/python-bloomfilter"
+Issues = "https://github.com/joseph-fox/python-bloomfilter/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=8.4", "pytest-cov>=6", "hypothesis>=6.100"]
+dev = ["build", "mypy>=1.15", "ruff", "twine"]
+
+[dependency-groups]
+build = ["setuptools>=77.0.3", "wheel", "pip>=26.3.1"]
+
+[tool.setuptools]
+packages = ["pybloom_live"]
+
+[tool.setuptools.package-data]
+pybloom_live = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --import-mode=importlib"
+
+[tool.coverage.run]
+branch = true
+source = ["pybloom_live"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["pybloom_live"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]

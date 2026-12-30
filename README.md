@@ -1,348 +1,344 @@
-[![Build Status](https://travis-ci.org/joseph-fox/python-bloomfilter.svg?branch=master)](https://travis-ci.org/joseph-fox/python-bloomfilter)
+# pybloom-live
 
-# pybloom_live
+Use a Bloom filter to check whether you've seen a key without storing every
+key in memory. A fixed filter for one million keys at a 0.1% false-positive
+target uses about **1.8 MB** of bit storage.
 
-A fast, scalable Python implementation of Bloom filters - space-efficient probabilistic data structures for set membership testing.
-
-## What is a Bloom Filter?
-
-A Bloom filter is a space-efficient probabilistic data structure that is used to test whether an element is a member of a set. It can tell you with certainty that an element is **not** in the set, or that it **might be** in the set (with a controllable false positive probability). Bloom filters never produce false negatives.
-
-**Use cases:**
-- Web crawlers: Track visited URLs to avoid re-crawling
-- Caching systems: Quick membership checks before expensive lookups
-- Database optimization: Pre-filter queries to avoid unnecessary disk reads
-- Distributed systems: Efficient set reconciliation
-- Network routers: Fast packet filtering
-- Spell checkers: Quick dictionary lookups
-
-## Features
-
-- **Two implementations:**
-  - `BloomFilter`: Fixed-capacity filter for known dataset sizes
-  - `ScalableBloomFilter`: Automatically grows to accommodate more elements
-
-- **High performance:** Uses xxHash for 128-bit hashing - one of the fastest non-cryptographic hash functions available
-
-- **Set operations:** Union and intersection support for combining filters
-
-- **Serialization:** Efficient binary file format for saving/loading filters
-
-- **Python 3.6+:** Modern Python 3 implementation without legacy Python 2 baggage
-
-- **Optimized space usage:** Tightening ratio of 0.9 provides excellent space efficiency across a wide range of growth patterns
+- **A negative lookup is definitive.** The key is absent from the filter.
+- **A positive lookup is a possible match.** If skipping a new key could
+  lose data, confirm the match against your source of truth.
 
 ## Installation
 
-Install from PyPI:
-
-```bash
-pip install pybloom-live
+```sh
+python -m pip install pybloom-live
 ```
 
-Or install from source:
+This README describes **version 5.0**. The command above installs the latest
+published release. Version 5 requires Python 3.11+, bitarray 3.0+ and xxhash
+3.5+. To work with the code in this checkout, see [Development with Docker](#development-with-docker).
 
-```bash
-git clone https://github.com/joseph-fox/python-bloomfilter.git
-cd python-bloomfilter
-pip install .
-```
+**Upgrading an existing filter?** Version 5 changes the file format and key
+encoding. [Rebuild from the original keys](#upgrading-to-50) before switching readers.
 
-Verify installation:
+## Quick start
 
-```bash
-pip show pybloom-live
-# Should show version 4.0.0 or higher
-```
-
-## Quick Start
-
-### Basic BloomFilter
+Use `BloomFilter` when you know how many keys to expect.
 
 ```python
-import pybloom_live
+from pybloom_live import BloomFilter
 
-# Create a Bloom Filter with capacity for 1000 elements
-# and a 0.1% false positive rate
-f = pybloom_live.BloomFilter(capacity=1000, error_rate=0.001)
+seen = BloomFilter(capacity=1_000_000, error_rate=0.001)
 
-# Add elements
-f.add("apple")
-f.add("banana")
-f.add("orange")
-
-# Check membership
-print("apple" in f)      # True
-print("grape" in f)      # False
-
-# The add() method returns True if the element might already exist
-already_exists = f.add("apple")  # Returns True
-already_exists = f.add("mango")  # Returns False
+print(seen.add("first"))  # False — inserted
+print(seen.add("first"))  # True — already present
+print("first" in seen)  # True
+print(len(seen))  # 1
 ```
 
-### ScalableBloomFilter
+**`add(key)` reports whether the key appeared to be present before the call.**
+It returns `False` after inserting a new key. A probable match returns `True`
+and consumes no capacity.
 
-The `ScalableBloomFilter` automatically grows as you add more elements, maintaining the target error rate:
+Both filters accept built-in `str`, `bytes` and `int` keys. They distinguish
+`1`, `"1"` and `b"1"`. Booleans, subclasses of supported types and other
+objects raise `TypeError`. For custom objects, choose a stable identifier
+and use it consistently for insertion and lookup.
+
+## Choose a filter
+
+| | `BloomFilter` | `ScalableBloomFilter` |
+| --- | --- | --- |
+| Best for | A known upper bound | An input stream of unknown size |
+| Allocation | One bit array up front | New layers as needed |
+| When full | Raises `IndexError` on a new insertion | Allocates another layer on a new insertion |
+| Set operations | Union and intersection | Union |
+
+A full fixed filter still recognizes probable duplicates. To skip duplicate
+checks, use `add(key, skip_check=True)` on a fixed filter. Each successful
+call returns `False` and consumes one slot, even for a repeated key.
+
+### Grow as keys arrive
 
 ```python
-import pybloom_live
+from pybloom_live import ScalableBloomFilter
 
-# Create a scalable filter with initial capacity of 100
-sbf = pybloom_live.ScalableBloomFilter(
-    initial_capacity=100,
-    error_rate=0.001,
-    mode=pybloom_live.ScalableBloomFilter.LARGE_SET_GROWTH
-)
+seen = ScalableBloomFilter(initial_capacity=100, error_rate=0.001)
+for key in range(10_000):
+    seen.add(key)
 
-# Add many elements - it scales automatically
-for i in range(10000):
-    sbf.add(i)
-
-print(f"Elements: {len(sbf)}")           # ~10000
-print(f"Capacity: {sbf.capacity}")       # Automatically expanded
-print(f"Filters: {len(sbf.filters)}")    # Multiple internal filters
-
-# Check membership
-print(5000 in sbf)   # True
-print(10000 in sbf)  # False
+print(all(key in seen for key in range(10_000)))  # True
+print(seen.remaining_capacity)  # Slots left in the newest layer
 ```
 
-**Growth modes:**
-- `SMALL_SET_GROWTH = 2`: Slower growth, uses less memory
-- `LARGE_SET_GROWTH = 4`: Faster growth (default), better for large datasets
+The first insertion allocates the first layer. Lookups check newer layers
+first. The default `LARGE_SET_GROWTH` quadruples each new layer's capacity.
+Pass `mode=ScalableBloomFilter.SMALL_SET_GROWTH` to double it instead.
+Smaller layers can reduce unused space but may require more lookups.
 
-## Examples
+If multiple threads share a filter and any thread can modify it, synchronize
+all access, including lookups, merges and serialization.
 
-### Example 1: Web Crawler - Tracking Visited URLs
+## Inspect a filter
+
+| Expression | Meaning |
+| --- | --- |
+| `len(f)` or `f.count` | Accepted writes, or an estimated count after a set operation |
+| `f.capacity` | Fixed write limit or total capacity of allocated layers |
+| `f.remaining_capacity` | Writes available before the filter refuses an insertion or grows |
+| `f.is_full` | Whether the fixed filter or newest allocated layer has exhausted its slots |
+| `f.estimated_cardinality()` | Estimated number of distinct keys based on occupied bits |
+| `f.fill_ratio` | Fraction of allocated bits set |
+| `f.estimated_error_rate` | Estimated false-positive probability based on the current bits |
+
+Use `remaining_capacity` to decide how many writes are available after a
+merge. Subtracting `len(f)` from `f.capacity` can give a different answer.
+A new scalable filter has zero allocated slots and reports `is_full=False`.
+
+Checking fullness and remaining capacity takes constant time. Cardinality,
+fill and error estimates scan the bit storage. Cardinality is capped by the
+recorded count and can discount repeated unchecked writes. Scalable filters
+sum layer estimates, so a key present in several layers can be counted more
+than once. The combined error estimate sums layer probabilities up to 100%.
+
+Configuration and counters are read-only. Accessing `f.bitarray` on a fixed
+filter or `f.filters` on a scalable filter copies the underlying storage.
+Both classes are final. To store application metadata, wrap the filter in
+your own class.
+
+## Combine filters
 
 ```python
-import pybloom_live
+from pybloom_live import BloomFilter
 
-# Track visited URLs to avoid re-crawling
-visited = pybloom_live.ScalableBloomFilter(
-    initial_capacity=10000,
-    error_rate=0.001
-)
+left = BloomFilter(capacity=100)
+right = BloomFilter(capacity=100)
 
-urls_to_crawl = [
-    "https://example.com/page1",
-    "https://example.com/page2",
-    "https://example.com/page1",  # duplicate
-    "https://example.com/page3",
-]
+for key in ("apple", "pear"):
+    left.add(key)
+for key in ("pear", "plum"):
+    right.add(key)
 
-for url in urls_to_crawl:
-    if url in visited:
-        print(f"SKIP (already crawled): {url}")
-    else:
-        visited.add(url)
-        print(f"CRAWL: {url}")
-        # crawl_page(url)
+combined = left | right
+common = left & right
+
+print("plum" in combined)  # True
+print("pear" in common)  # True
 ```
 
-### Example 2: Set Operations
+Mixing fixed and scalable filters raises `TypeError`. Match the capacity
+and error rate for fixed filters. For scalable unions, match the initial
+capacity, error rate and growth factor. Incompatible settings raise
+`ValueError`. Results are independent of both inputs. Use `f.copy()`
+to duplicate a fixed filter.
 
-Combine filters using union and intersection:
+**Union.** When both inputs contribute new bits, the result charges both
+inputs' used slots. Two fixed filters with 250 writes each can exhaust a
+capacity of 500 even if the estimated count is lower. If one bit array
+contains the other, the larger slot usage applies. Repeating a union with
+the same input preserves the budget. With partial overlap, grouping can
+affect counts and budgets. A union can exceed the target error rate.
+
+**Intersection.** The result uses the smaller slot usage. If any slice has
+no shared bits, the result is empty. Otherwise the count is at least one.
+Even disjoint inputs can produce a nonempty intersection, so verify any
+overlap that matters against the original keys.
+
+## Save and restore
+
+Use `to_bytes()` and `from_bytes()` for a single filter in memory. Restore
+it with the same class that wrote it.
 
 ```python
-import pybloom_live
+from pybloom_live import BloomFilter
 
-# Create two filters with same capacity and error rate
-f1 = pybloom_live.BloomFilter(capacity=100, error_rate=0.01)
-f2 = pybloom_live.BloomFilter(capacity=100, error_rate=0.01)
+seen = BloomFilter(capacity=100)
+seen.add("first")
 
-# Add elements
-for i in range(20):
-    f1.add(i)
+data = seen.to_bytes()
+restored = BloomFilter.from_bytes(data)
 
-for i in range(10, 30):
-    f2.add(i)
-
-# Union - elements in either filter
-f_union = f1 | f2  # or f1.union(f2)
-print(0 in f_union)   # True (in f1)
-print(15 in f_union)  # True (in both)
-print(25 in f_union)  # True (in f2)
-
-# Intersection - elements likely in both filters
-f_intersect = f1 & f2  # or f1.intersection(f2)
-print(5 in f_intersect)   # False (only in f1)
-print(15 in f_intersect)  # True (in both)
-print(25 in f_intersect)  # False (only in f2)
+print("first" in restored)  # True
+print(restored.remaining_capacity)  # 99
 ```
 
-### Example 3: Serialization
-
-Save and load filters from disk:
+For files and other blocking binary streams, use `tofile()` and `fromfile()`.
+This example uses a temporary file that closes automatically.
 
 ```python
-import pybloom_live
+from tempfile import TemporaryFile
 
-# Create and populate a filter
-bf = pybloom_live.BloomFilter(capacity=10000, error_rate=0.001)
-for i in range(1000):
-    bf.add(f"user_{i}")
+from pybloom_live import ScalableBloomFilter
 
-# Save to file
-with open('bloom_filter.bin', 'wb') as f:
-    bf.tofile(f)
+seen = ScalableBloomFilter()
+seen.add(42)
 
-# Load from file
-with open('bloom_filter.bin', 'rb') as f:
-    loaded_bf = pybloom_live.BloomFilter.fromfile(f)
+with TemporaryFile() as stream:
+    seen.tofile(stream)
+    stream.seek(0)
+    restored = ScalableBloomFilter.fromfile(stream)
 
-# Verify
-print("user_500" in loaded_bf)    # True
-print("user_9999" in loaded_bf)   # False
+print(42 in restored)  # True
 ```
 
-### Example 4: Understanding Error Rates
+- `from_bytes()` rejects trailing bytes. `BloomFilter.fromfile(stream)`
+  reads through EOF. Use `byte_length=n` to read an exact frame length.
+  `ScalableBloomFilter.fromfile(stream)` consumes one frame.
+- The reader and writer retry short transfers and work on non-seekable
+  streams. Truncation raises `ValueError`. A stalled write raises
+  `BlockingIOError`.
+- CRC32 checks cover the header, the header and payload together, and the
+  ordered layers of a scalable filter. They detect accidental corruption
+  but provide no authentication. Only unpickle trusted data.
+
+**Replacing a saved filter.** Write a temporary file in the destination
+directory, flush it, call `os.fsync(stream.fileno())`, close it and then
+call `os.replace(temp, path)`. Clean up the temporary file on failure.
+Writing directly over a live file risks leaving a partial update.
+
+## Upgrading to 5.0
+
+Version 5 uses layout 2. Earlier files and pickles, including pre-release
+version 5 layout 1, must be rebuilt. A Bloom filter cannot enumerate its keys.
+
+1. Keep the original key source and the old reader available.
+2. Create a new filter and insert the original keys using supported types.
+3. Save it separately, reload it and verify known members.
+4. Switch readers and writers together.
+
+Version 5 encodes each key once per operation and hashes it with seeded
+XXH3-128 using little-endian digest chunks. Type tags distinguish UTF-8
+strings, raw bytes and integers encoded as a sign and little-endian magnitude.
+
+## Sizing and performance
+
+Choose an `error_rate` strictly between zero and one. For example,
+`0.001` targets about one false positive per 1,000 absent queries.
+Lower targets require more memory and more probes per lookup.
+
+The following sizes are for a fixed filter with capacity 1,000,000.
+They exclude Python object overhead and use decimal megabytes.
+
+| Target error rate | Bits per key | Bit storage |
+| ---: | ---: | ---: |
+| 10% | 5.38 | 0.67 MB |
+| 1% | 9.69 | 1.21 MB |
+| 0.1% | 14.39 | 1.80 MB |
+| 0.01% | 19.19 | 2.40 MB |
+| 0.001% | 23.97 | 3.00 MB |
+
+### Measure false positives
+
+Query keys you know were never inserted. Counting skipped insertions can
+include real duplicates and measures the filter while it is still filling.
 
 ```python
-import pybloom_live
+from pybloom_live import BloomFilter
 
-# Create a filter with 0.1% error rate
-f = pybloom_live.BloomFilter(capacity=1000, error_rate=0.001)
+seen = BloomFilter(capacity=10_000, error_rate=0.001)
+for key in range(10_000):
+    seen.add(key)
 
-# Add exactly capacity elements
-for i in range(1000):
-    f.add(i)
-
-# Test false positive rate
-false_positives = 0
-tests = 10000
-for i in range(1000, 1000 + tests):
-    if i in f:  # These were never added
-        false_positives += 1
-
-actual_error_rate = false_positives / tests
-print(f"Requested error rate: {f.error_rate}")
-print(f"Actual error rate: {actual_error_rate:.4f}")
-# Actual rate should be close to 0.001
+queries = range(10_000, 110_000)
+matches = sum(key in seen for key in queries)
+print(f"Observed false-positive rate: {matches / len(queries):.3%}")
 ```
 
-## API Reference
+### How sizing works
 
-### BloomFilter
+A fixed filter uses `ceil(-log2(error_rate))` slices. Insertion and lookup
+probe at most one bit per slice after encoding and hashing. A miss can
+stop at the first unset bit. A scalable lookup may visit every layer.
+Copying, combining and saving scale with the amount of bit storage.
 
-**Constructor:**
-```python
-BloomFilter(capacity, error_rate=0.001)
-```
-- `capacity`: Maximum number of elements
-- `error_rate`: False positive probability (0 < error_rate < 1)
+Sizing accounts for uneven probabilities when digest values map to bit
+positions. At targets of 50% or higher, each accepted checked write sets
+one new bit. The single slice accommodates the full write budget even for
+the most likely positions. With multiple slices, sizing allows for
+`capacity / (1 - error_rate)` attempts to account for skipped matches.
 
-**Methods:**
-- `add(key, skip_check=False)`: Add element; returns `True` if element might already exist
-- `__contains__(key)`: Check membership using `in` operator
-- `__len__()`: Return count of elements added
-- `copy()`: Create a copy of the filter
-- `union(other)` / `__or__`: Combine with another filter (bitwise OR)
-- `intersection(other)` / `__and__`: Intersect with another filter (bitwise AND)
-- `tofile(f)`: Serialize to file object
-- `fromfile(f, n=-1)`: Deserialize from file (class method)
+Scalable layer `i`, starting at zero, receives a target of
+`error_rate * (1 - r) * r**i`, where `r = 0.9`. These targets sum to the
+global target over infinitely many layers. Observed rates vary with the keys.
 
-**Properties:**
-- `capacity`: Maximum capacity
-- `error_rate`: Target false positive rate
-- `count`: Number of elements added
-- `num_bits`: Total bits in filter
-- `num_slices`: Number of hash functions
+Capacities must be positive unsigned 64-bit integers. Growth factors range
+from 2 through 2³¹ − 1. Each layer's rate must be representable as a positive
+float. Growth raises `OverflowError` before allocating a layer if its rate
+underflows to zero or its capacity exceeds the format limit.
 
-### ScalableBloomFilter
+## Development with Docker
 
-**Constructor:**
-```python
-ScalableBloomFilter(initial_capacity=100, error_rate=0.001, mode=LARGE_SET_GROWTH)
-```
-- `initial_capacity`: Starting capacity
-- `error_rate`: Target false positive probability
-- `mode`: Growth mode (`SMALL_SET_GROWTH=2` or `LARGE_SET_GROWTH=4`)
+Install Docker and GNU Make, start Docker and run the following command
+from the repository root.
 
-**Methods:**
-- `add(key)`: Add element to filter
-- `__contains__(key)`: Check membership
-- `__len__()`: Return total count across all internal filters
-- `union(other)`: Combine with another scalable filter
-- `tofile(f)` / `fromfile(f)`: Serialization support
-
-**Properties:**
-- `capacity`: Total capacity (sum of all internal filters)
-- `count`: Total elements added
-- `error_rate`: Target error rate
-- `filters`: List of internal `BloomFilter` instances
-
-## Hash Functions
-
-The library automatically selects the optimal hash function based on the number of bits required:
-
-| Bits Required | Hash Function | Type |
-|--------------|---------------|------|
-| ≤ 128 | xxh3_128 | Non-cryptographic (fastest) |
-| 129-160 | SHA-1 | Cryptographic |
-| 161-256 | SHA-256 | Cryptographic |
-| 257-384 | SHA-384 | Cryptographic |
-| > 384 | SHA-512 | Cryptographic |
-
-## Algorithm Details
-
-This implementation follows the Scalable Bloom Filter algorithm from:
-
-> P. Almeida, C.Baquero, N. Preguiça, D. Hutchison, **Scalable Bloom Filters**, (GLOBECOM 2007), IEEE, 2007.
-
-**Key optimizations:**
-- **Tightening ratio of 0.9**: Provides better average space usage across a wide range of growth patterns
-- **Exponential growth**: New filters are 2x or 4x larger than the previous one
-- **Error rate tightening**: Each new filter has a tighter error probability to maintain overall target rate
-- **Optimal bit calculation**: Uses `M ≈ n × |ln(P)| / (ln(2)²)` where n is capacity and P is error rate
-
-## Breaking Changes in Version 4.x
-
-Version 4.0.0 introduces significant performance improvements but is **not backward compatible** with earlier versions:
-
-- **Hash function change**: Replaced MD5 with xxHash (xxh3_128) for 128-bit hashes
-- **Performance**: Significantly faster hash computation (see [benchmarks](https://github.com/joseph-fox/python-bloomfilter/pull/38))
-- **Incompatibility**: Files saved with versions < 4.0 cannot be loaded with version 4.x
-
-**Migration:** If you have serialized filters from earlier versions, you must regenerate them using version 4.0+.
-
-## Performance
-
-Typical performance characteristics (results may vary by system):
-
-- **Add operation**: ~500k-1M elements/second
-- **Lookup operation**: ~700k-2M checks/second
-- **Memory usage**: ~1.2 bits per element (with default 0.1% error rate)
-
-## Python Version Support
-
-- Python 3.6+
-- Python 3.7+
-- Python 3.8+
-- Python 3.9+
-- Python 3.10+
-- Python 3.11+
-- Python 3.12+
-
-**Note:** Python 2 support has been dropped in version 4.0+. For Python 2 compatibility, use an earlier version.
-
-## Development
-
-We follow the [git branching model](http://nvie.com/posts/a-successful-git-branching-model/) described by Vincent Driessen.
-
-**Running tests:**
-
-```bash
-pip install pytest
-pytest pybloom_live/test_pybloom.py
+```sh
+make check
 ```
 
-## License
+Run all development tools and tests in Docker. Make builds the image,
+mounts the checkout at `/workspace` and runs as your user. Edits persist
+on the host. The default image uses Python 3.12 and `uv.lock`.
 
-MIT License - see LICENSE.txt for details.
+| Command | Purpose |
+| --- | --- |
+| `make check` | Run pytest, Ruff lint and format checks, and strict mypy |
+| `make test` | Run pytest on `tests/` with a 95% coverage threshold |
+| `make test COVERAGE=false ARGS="-k legacy -q"` | Run selected tests without the coverage threshold |
+| `make lint` | Check linting, formatting and types |
+| `make format` | Apply Ruff formatting |
+| `make benchmark` | Measure fixed and scalable filters |
+| `make build` | Validate the source distribution and wheel, test the installed wheel and save both in `dist/` |
+| `make lock` | Refresh the lockfile after dependency changes |
+| `make lock ARGS=--upgrade` | Upgrade locked dependencies |
+| `make shell` | Open an interactive development container |
 
-## Credits
+### Test configurations
 
-- Original `pybloom` by Jay Baird
-- Maintained and enhanced by the `pybloom_live` contributors
-- Uses [xxHash](https://github.com/Cyan4973/xxHash) for high-performance hashing
+```sh
+make test PYTHON_VERSION=3.15
+make test PYTHON_VERSION=3.11 DEPENDENCIES=minimum
+make test PYTHON_VERSION=3.15 DEPENDENCIES=latest
+make check DOCKER_BUILD_ARGS=--progress=plain
+```
+
+The `v5-*.bin` fixtures verify exact bytes across Python versions.
+Historical 4.0.0 fixtures verify rejection of old layouts. Pytest collects
+tests from `tests/` only. README examples are excluded.
+
+### Benchmarks
+
+```sh
+make benchmark ARGS="--size 10000 --rate 0.001 --key bytes --key-length 128 --repeat 3"
+```
+
+Choose `int`, `str` or `bytes` keys. Use `--key-length` for text or bytes.
+Compare runs on the same interpreter and machine. Prepared batches exclude
+key generation, while end-to-end builds include it.
+
+The benchmark reports timing, throughput, storage, layer counts and
+allocations. It samples early, late and uniformly spaced hits, measures
+100,000 absent queries and compares checked and unchecked fixed writes
+after equal numbers of attempts. Set operations cover 100%, 75%, 50% and
+0% input overlap and unequal layer counts when available.
+
+### Release process
+
+CI runs on Python 3.11–3.15, includes minimum and latest dependency checks
+and runs weekly. The release build pins the Python image by digest using
+`PYTHON_IMAGE`. It installs the wheel in a fresh environment, checks runtime
+dependencies with `pip check` and runs pytest with that environment's Python.
+
+1. Configure a PyPI trusted publisher for `ci.yml` and the `pypi` GitHub
+   environment. Ensure the workflow exists on the default branch.
+2. Update the changelog and create a reviewed tag matching the package version.
+3. Manually run the workflow against that tag. For version 5.0.0, use
+   `gh workflow run ci.yml --ref v5.0.0`.
+
+Only a manual run against a matching version tag publishes to PyPI and
+creates the GitHub release.
+
+## Background and license
+
+This fork of pybloom implements the approach described in “Scalable
+Bloom Filters” by P. S. Almeida, C. Baquero, N. Preguiça and D. Hutchison
+(GLOBECOM 2007). See [LICENSE.txt](LICENSE.txt) for the MIT license.
