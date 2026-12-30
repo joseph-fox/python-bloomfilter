@@ -29,7 +29,7 @@
 - Cover each public operation through the caller's full path. Add focused tests for the component that owns the rule. Assert observable results and exceptions. Avoid coupling tests to private helpers, call order, or exact prose unless these are part of the contract.
 - Use pytest functions, fixtures and parametrization for all tests. Keep test collection limited to `tests/` for both source and wheel runs. Give each new or modified test a multi-line docstring explaining the scenario, purpose, and expected outcome. Put the closing triple quotes on their own line.
 - Use real filters and streams for integration tests. Isolate collaborators at clear boundaries when useful. Use `unittest.mock.patch`, `patch.object`, or `patch.dict` where available. Avoid `pytest.MonkeyPatch`.
-- Run all development tools, Python commands, builds and tests in Docker. From the repository root use `make check`, `make test ARGS="-k legacy"`, `make format`, `make benchmark` and `make build`. Use `make shell` for other commands and `make lock` after dependency changes. Do not install project dependencies or run tests on the host.
+- Run all development tools, Python commands, builds and tests in Docker. From the repository root use `make check`, `make test COVERAGE=false ARGS="-k legacy"`, `make format`, `make benchmark` and `make build`. Use `make shell` for other commands and `make lock` after dependency changes. Do not install project dependencies or run tests on the host.
 - For compatibility changes, check the Python 3.11–3.15 CI matrix and minimum/latest dependencies where available. Report the interpreter, tests run, failures, and any environments you could not verify.
 
 ## Bloom Filter Guardrails

@@ -221,10 +221,11 @@ def test_slice_probabilities(capacity, rate):
     assert probability**f.num_slices <= rate * (1 + 1e-10)
 
 
-def test_unaddressable_width():
+@pytest.mark.parametrize("rate", [0.001, 0.5])
+def test_unaddressable_width(rate):
     """A capacity outside the digest address space should fail before allocation.
 
     This request fits a 64-bit header but needs more positions than a chunk provides.
     """
     with pytest.raises(OverflowError):
-        BloomFilter(2**64 - 1)
+        BloomFilter(2**64 - 1, rate)

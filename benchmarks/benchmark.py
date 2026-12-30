@@ -43,6 +43,17 @@ def run(size: int, rate: float, key: Key, repeats: int, scalable: bool, samples:
             bloom.add(key(i))
         return bloom
 
+    def report(label: str, current: Filter) -> None:
+        """Compare disjoint queries after the same number of distinct attempts."""
+        trials = 100_000
+        errors = sum(key(i) in current for i in range(size, size + trials))
+        print(
+            f"{label} attempts={size:,} accepted={len(current):,} "
+            f"remaining={current.remaining_capacity:,} fill={current.fill_ratio:.4%} "
+            f"target={rate:.6%} estimated={current.estimated_error_rate:.6%} "
+            f"observed={errors / trials:.6%} ({errors}/{trials})"
+        )
+
     hits = [key(i) for i in range(samples)]
     misses = [key(i) for i in range(size, size + samples)]
 
@@ -68,11 +79,27 @@ def run(size: int, rate: float, key: Key, repeats: int, scalable: bool, samples:
     layers = bloom.filters if isinstance(bloom, ScalableBloomFilter) else [bloom]
     print(f"Layers {len(layers)}  logical bits {sum(layer.num_bits for layer in layers):,}")
     measure("duplicate", lambda: sum(bloom.add(x) for x in hits), repeats, samples)
-    measure("present", lambda: sum(x in bloom for x in hits), repeats, samples)
+    batch = min(samples, max(1, size // 4))
+    for label, indices in [
+        ("earliest", range(batch)),
+        ("latest", range(size - batch, size)),
+        ("uniform", (i * size // batch for i in range(batch))),
+    ]:
+        queries = [key(i) for i in indices]
+        measure(
+            f"present {label}",
+            lambda queries=queries: sum(x in bloom for x in queries),
+            repeats,
+            batch,
+        )
     measure("absent", lambda: sum(x in bloom for x in misses), repeats, samples)
-    trials = 100_000
-    errors = sum(key(i) in bloom for i in range(size, size + trials))
-    print(f"Observed FP rate {errors / trials:.6%} ({errors}/{trials})")
+    report("checked", bloom)
+    if isinstance(bloom, BloomFilter):
+        unchecked = BloomFilter(size, rate)
+        for i in range(size):
+            unchecked.add(key(i), skip_check=True)
+        report("unchecked", unchecked)
+        del unchecked
     for percent in (100, 75, 50, 0):
         other = populate(size - size * percent // 100)
         measure(f"union {percent}% overlap", lambda other=other: bloom | other, repeats)

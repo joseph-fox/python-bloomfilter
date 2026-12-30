@@ -8,17 +8,17 @@ cd "$stage"
 python -m build --no-isolation
 twine check --strict dist/*
 
+uv export --locked --extra test --no-emit-project --project "$root" > test-requirements.txt
 # Resolve only the wheel's declared runtime dependencies in a clean environment.
 uv venv "$stage/installed"
 uv pip install --python "$stage/installed/bin/python" dist/*.whl
 cd "$stage/installed"
 python -m pip --python "$PWD/bin/python" check
 bin/python -c 'import pybloom_live'
-# Reuse the locked test tools without putting the source tree on sys.path.
-site=$(bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-export PYTHONPATH="$site"
-python -m pytest -q ../tests/wheel.py
-python -m pytest -q ../tests
+# Run pytest with the installed interpreter and locked test dependencies.
+uv pip install --python bin/python -r ../test-requirements.txt
+bin/python -m pytest -q ../tests/wheel.py
+bin/python -m pytest -q ../tests
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
     version=$(bin/python -c 'from importlib.metadata import version; print(version("pybloom-live"))')
     if [ "$GITHUB_REF_NAME" != "v$version" ]; then

@@ -247,6 +247,9 @@ def test_invalid_counters(field, value):
     values[field] = value
     header.pack_into(data, 0, *values)
     struct.pack_into("<I", data, header.size, crc32(data[: header.size]))
+    struct.pack_into(
+        "<I", data, len(data) - 4, crc32(data[header.size + 4 : -4], crc32(data[: header.size]))
+    )
     with pytest.raises(ValueError):
         BloomFilter.fromfile(io.BytesIO(data))
 
@@ -263,7 +266,7 @@ def test_nonzero_padding():
     data = bytearray(stream.getvalue())
     data[-5] |= 0x80
     offset = struct.calcsize("<4sBBdQQQQQ") + 4
-    struct.pack_into("<I", data, len(data) - 4, crc32(data[offset:-4]))
+    struct.pack_into("<I", data, len(data) - 4, crc32(data[offset:-4], crc32(data[: offset - 4])))
     with pytest.raises(ValueError):
         BloomFilter.fromfile(io.BytesIO(data))
 
@@ -302,7 +305,35 @@ def test_impossible_layer_count():
 
     Reject that header before waiting for any payloads.
     """
-    header = struct.pack("<4sBBdQII", b"PYSF", 5, 1, 0.01, 1, 2, 65)
+    header = struct.pack("<4sBBdQII", b"PYSF", 5, 2, 0.01, 1, 2, 65)
     stream = io.BytesIO(header + struct.pack("<I", crc32(header)))
     with pytest.raises(ValueError):
         ScalableBloomFilter.fromfile(stream)
+
+
+@pytest.mark.parametrize("name", ["empty", "fixed", "scalable", "union", "intersection"])
+def test_version_five_vectors(name):
+    """Verify the exact wire format on every supported interpreter.
+
+    Load frozen frames and compare fresh output with the same canonical bytes.
+    """
+    a, b = BloomFilter(8), BloomFilter(8)
+    growing = ScalableBloomFilter(1)
+    for key in [-1, "☃", b"abc"]:
+        a.add(key)
+        growing.add(key)
+    b.add(-1)
+    b.add(0)
+    expected = {
+        "empty": BloomFilter(8),
+        "fixed": a,
+        "scalable": growing,
+        "union": a | b,
+        "intersection": a & b,
+    }[name]
+    data = (Path(__file__).parent / "fixtures" / f"v5-{name}.bin").read_bytes()
+    assert expected.to_bytes() == data
+    loaded = type(expected).from_bytes(data)
+    assert loaded.to_bytes() == data
+    if name != "empty":
+        assert -1 in loaded

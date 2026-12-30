@@ -1,9 +1,11 @@
 """Golden vectors for the version 5 key and hash layout."""
 
+from unittest.mock import patch
+
 import pytest
 
 from pybloom_live import ScalableBloomFilter
-from pybloom_live._hashing import encode_key, positions
+from pybloom_live._hashing import HashLayout, encode_key
 
 
 @pytest.mark.parametrize(
@@ -19,29 +21,21 @@ def test_hash_vectors(width, expected):
 
     Each chunk width must reproduce the same positions on every platform.
     """
-    actual = list(positions(encode_key("abc"), len(expected), width))
+    actual = list(HashLayout(len(expected), width).positions(encode_key("abc")))
     assert actual == [i * width + x for i, x in enumerate(expected)]
 
 
 def test_encode_once():
     """A multi-layer operation should normalize an object only once.
 
-    Repeated conversion is expensive and can change stateful key representations.
+    Repeated conversion is expensive for large keys.
     """
-
-    class Key:
-        calls = 0
-
-        def __str__(self):
-            """Count conversions while returning a stable representation."""
-            self.calls += 1
-            return "large key"
 
     f = ScalableBloomFilter(2)
     for i in range(40):
         f.add(i)
-    key = Key()
-    f.add(key)
-    assert key.calls == 1
-    assert key in f
-    assert key.calls == 2
+    with patch("pybloom_live.pybloom.encode_key", wraps=encode_key) as encode:
+        f.add("large key")
+        assert encode.call_count == 1
+        assert "large key" in f
+        assert encode.call_count == 2

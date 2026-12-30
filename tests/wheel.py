@@ -1,5 +1,6 @@
 """Distribution checks collected explicitly by the clean wheel build."""
 
+import sys
 import tomllib
 from importlib.metadata import metadata
 from pathlib import Path
@@ -14,6 +15,7 @@ def test_distribution():
     """
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
     installed = metadata("pybloom-live")
+    assert Path(sys.prefix) == Path.cwd()
     assert Path(pybloom_live.__file__).is_relative_to(Path.cwd())
     assert installed["Version"] == project["version"]
     assert installed["Author"] == project["authors"][0]["name"]
