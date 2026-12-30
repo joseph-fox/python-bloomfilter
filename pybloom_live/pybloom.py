@@ -287,6 +287,8 @@ class BloomFilter(_Serializable):
 
     def _validate_compatibility(self, other: BloomFilter) -> None:
         """Reject filters whose bit positions have different meanings."""
+        if not isinstance(other, BloomFilter):
+            raise TypeError("Fixed filter operations require two BloomFilter instances")
         if self.capacity != other.capacity or self.error_rate != other.error_rate:
             raise ValueError("Bloom filters must have matching capacities and rates")
 
@@ -326,7 +328,9 @@ class BloomFilter(_Serializable):
             # A shared bit in each slice leaves a possible match even if
             # inclusion-exclusion rounds the estimated overlap to zero.
             count = max(1, self.count + other.count - combined)
-        return self._with_bits(bits, min(count, self.capacity - remaining), remaining)
+        # Both inputs may be over-capacity unions. Their counts can exceed
+        # the write limit even though neither has any slots remaining.
+        return self._with_bits(bits, count, remaining)
 
     def __and__(self, other: BloomFilter) -> Self:
         """Combine compatible filters by intersection."""
@@ -494,6 +498,8 @@ class ScalableBloomFilter(_Serializable):
 
     def union(self, other: ScalableBloomFilter) -> Self:
         """Merge matching layers and independently copy any remaining layers."""
+        if not isinstance(other, ScalableBloomFilter):
+            raise TypeError("Scalable union requires two ScalableBloomFilter instances")
         if (self.scale, self.initial_capacity, self.error_rate) != (
             other.scale,
             other.initial_capacity,

@@ -18,6 +18,8 @@ Changes in 5.0.0 (unreleased)
 - Size for accepted writes, prevent early saturation at high target rates
   and expose fill_ratio, estimated_error_rate and is_full.
 - Avoid charging repeated union inputs twice when already contained.
+- Preserve counts when intersecting over-capacity unions with themselves.
+  Reject mixed fixed and scalable set operations with TypeError.
 - Retry partial stream operations and reject damaged or inconsistent frames.
 - Require Python 3.11+, bitarray 3.0+ and xxhash 3.5+. List Joseph Fox as
   package author and use pyproject.toml for metadata and dependencies.

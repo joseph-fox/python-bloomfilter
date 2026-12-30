@@ -130,6 +130,38 @@ def test_overfull_union():
         c.add(201, True)
 
 
+def test_overfull_intersection():
+    """Intersect an over-capacity union with itself and an equivalent copy.
+
+    Both results must preserve the estimated count and exhausted write budget.
+    """
+    left, right = BloomFilter(100), BloomFilter(100)
+    for key in range(100):
+        left.add(key, skip_check=True)
+        right.add(key + 100, skip_check=True)
+    merged = left | right
+    assert len(merged) > merged.capacity
+    for result in (merged & merged, merged.intersection(merged.copy())):
+        assert result is not merged
+        assert len(result) == len(merged)
+        assert result.remaining_capacity == 0
+        assert result.to_bytes() == merged.to_bytes()
+
+
+@pytest.mark.parametrize("operation", [operator.or_, operator.and_])
+def test_mixed_filter_types(operation):
+    """Reject incompatible filter types even when capacities and rates match.
+
+    Both operand orders should report a type error without accessing missing fields.
+    """
+    fixed = BloomFilter(100)
+    scalable = ScalableBloomFilter(100)
+    scalable.add(1)
+    for left, right in ((fixed, scalable), (scalable, fixed)):
+        with pytest.raises(TypeError):
+            operation(left, right)
+
+
 def test_subset():
     """Merging empty and populated filters in either order preserves known counts.
 

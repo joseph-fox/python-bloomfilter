@@ -32,8 +32,8 @@ seen = BloomFilter(capacity=1_000_000, error_rate=0.001)
 
 print(seen.add("first"))  # False — inserted
 print(seen.add("first"))  # True — already present
-print("first" in seen)    # True
-print(len(seen))          # 1
+print("first" in seen)  # True
+print(len(seen))  # 1
 ```
 
 **`add(key)` reports whether the key appeared to be present before the call.**
@@ -123,12 +123,13 @@ combined = left | right
 common = left & right
 
 print("plum" in combined)  # True
-print("pear" in common)    # True
+print("pear" in common)  # True
 ```
 
-Use the same filter type, capacity and error rate. For scalable unions,
-match the initial capacity and growth factor as well. Incompatible settings
-raise `ValueError`. Results are independent of both inputs. Use `f.copy()`
+Mixing fixed and scalable filters raises `TypeError`. Match the capacity
+and error rate for fixed filters. For scalable unions, match the initial
+capacity, error rate and growth factor. Incompatible settings raise
+`ValueError`. Results are independent of both inputs. Use `f.copy()`
 to duplicate a fixed filter.
 
 **Union.** When both inputs contribute new bits, the result charges both
@@ -157,7 +158,7 @@ seen.add("first")
 data = seen.to_bytes()
 restored = BloomFilter.from_bytes(data)
 
-print("first" in restored)          # True
+print("first" in restored)  # True
 print(restored.remaining_capacity)  # 99
 ```
 
